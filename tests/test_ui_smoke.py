@@ -116,6 +116,7 @@ def test_settings_dialog_and_snip_overlay_construct(qapp: QApplication) -> None:
     assert dialog._lang_picker.current_language() == "Hindi"
     assert dialog._selected_provider() == "colab"
     assert dialog._colab_url_input.text() == "https://demo.trycloudflare.com"
+    assert dialog._selected_studio_model() == "gemini-2.5-flash-lite"
     dialog.close()
 
     cap = VirtualCapture(

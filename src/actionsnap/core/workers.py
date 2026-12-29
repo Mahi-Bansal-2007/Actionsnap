@@ -134,4 +134,34 @@ class HealthCheckWorker(QRunnable):
             self.signals.finished.emit(False, f"Connection test failed: {exc}")
 
 
+class ModelListSignals(QObject):
+    finished = Signal(bool, object, str)  # ok, list[str], message
+
+
+class ModelListWorker(QRunnable):
+    """Fetches available models from a Google AI Studio API key off the UI thread."""
+
+    def __init__(self, api_key: str, timeout_seconds: float = 20.0) -> None:
+        super().__init__()
+        self.setAutoDelete(True)
+        self.api_key = api_key
+        self.timeout_seconds = timeout_seconds
+        self.signals = ModelListSignals()
+
+    def run(self) -> None:
+        try:
+            provider = GeminiGemmaProvider(
+                api_key=self.api_key,
+                timeout_seconds=self.timeout_seconds,
+            )
+            models = provider.list_models()
+            self.signals.finished.emit(
+                True,
+                models,
+                f"Loaded {len(models)} models from Google AI Studio.",
+            )
+        except Exception as exc:
+            self.signals.finished.emit(False, [], str(exc))
+
+
 _TYPE_ANCHOR = SnapAnalysis

@@ -48,19 +48,19 @@ def _map_genai_error(exc: Exception) -> AIProviderError:
 
 
 class GeminiGemmaProvider:
-    """Calls hosted Gemma 4 multimodal models via Google Gemini API (google-genai)."""
+    """Calls Google AI Studio models (Gemini & Gemma) via the official google-genai SDK."""
 
     name = "gemini"
 
     def __init__(
         self,
         api_key: str | None,
-        model: str = "gemma-4-31b-it",
+        model: str = "gemini-2.5-flash-lite",
         timeout_seconds: float = 60.0,
         client_factory: Callable[[str], object] | None = None,
     ) -> None:
         self.api_key = (api_key or "").strip()
-        self.model = model.strip() or "gemma-4-31b-it"
+        self.model = model.strip() or "gemini-2.5-flash-lite"
         self.timeout_seconds = timeout_seconds
         self._client_factory = client_factory
 
@@ -160,6 +160,29 @@ class GeminiGemmaProvider:
         if not text:
             raise AIProviderError("Repair pass returned an empty response.")
         return text
+
+    def list_models(self) -> list[str]:
+        """Fetch generateContent-capable Gemini/Gemma models available on this AI Studio key."""
+        client, _types = self._build_client()
+        try:
+            models: list[str] = []
+            for item in client.models.list():
+                raw_name = str(getattr(item, "name", "") or "")
+                short_name = raw_name.removeprefix("models/").strip()
+                if not short_name:
+                    continue
+                lowered = short_name.lower()
+                if not (lowered.startswith("gemini-") or lowered.startswith("gemma-")):
+                    continue
+                if "embedding" in lowered or "aqa" in lowered or "tts" in lowered or "imagen" in lowered:
+                    continue
+                actions = getattr(item, "supported_actions", None)
+                if actions and "generateContent" not in actions:
+                    continue
+                models.append(short_name)
+            return sorted(set(models))
+        except Exception as exc:
+            raise _map_genai_error(exc) from exc
 
     def health_check(self) -> tuple[bool, str]:
         """Run a minimal ping against the configured Gemma 4 model."""

@@ -80,13 +80,40 @@ def test_error_mapping_auth_and_rate_limit() -> None:
         rl_provider.analyze([b"fake"], "English")
 
 
+def test_default_model_is_cheapest_flash_lite() -> None:
+    from actionsnap.models.settings import AppSettings, DEFAULT_GEMINI_MODEL
+
+    assert DEFAULT_GEMINI_MODEL == "gemini-2.5-flash-lite"
+    assert AppSettings().gemini_model == "gemini-2.5-flash-lite"
+    provider = GeminiGemmaProvider(api_key="test-key-1234567890")
+    assert provider.model == "gemini-2.5-flash-lite"
+
+
+def test_list_models_filters_and_strips_prefix() -> None:
+    fake_items = [
+        SimpleNamespace(name="models/gemini-2.5-flash-lite", supported_actions=["generateContent"]),
+        SimpleNamespace(name="models/gemini-2.5-pro", supported_actions=["generateContent"]),
+        SimpleNamespace(name="models/gemma-4-31b-it", supported_actions=["generateContent"]),
+        SimpleNamespace(name="models/text-embedding-004", supported_actions=["embedContent"]),
+        SimpleNamespace(name="models/gemini-embedding-001", supported_actions=["embedContent"]),
+    ]
+    fake_models = SimpleNamespace(list=lambda: fake_items)
+    fake_client = SimpleNamespace(models=fake_models)
+    provider = GeminiGemmaProvider(
+        api_key="test-key-1234567890",
+        client_factory=lambda _key: fake_client,
+    )
+    found = provider.list_models()
+    assert found == ["gemini-2.5-flash-lite", "gemini-2.5-pro", "gemma-4-31b-it"]
+
+
 def test_health_check_success() -> None:
     fake_client = SimpleNamespace(models=_FakeModels(reply="OK"))
     provider = GeminiGemmaProvider(
         api_key="ok-key-1234567890",
-        model="gemma-4-31b-it",
+        model="gemini-2.5-flash-lite",
         client_factory=lambda _key: fake_client,
     )
     ok, msg = provider.health_check()
     assert ok is True
-    assert "gemma-4-31b-it" in msg
+    assert "gemini-2.5-flash-lite" in msg

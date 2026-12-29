@@ -18,11 +18,17 @@ DEFAULT_COLAB_MODELS: tuple[str, ...] = (
 )
 DEFAULT_COLAB_MODEL = "gemma4:e4b"
 
-DEFAULT_GEMINI_MODELS: tuple[str, ...] = (
-    "gemma-4-31b-it",
-    "gemma-4-26b-a4b-it",
+# Google AI Studio (Paid / Free API) multimodal models ordered with cheapest first
+GEMINI_MODEL_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("gemini-2.5-flash-lite", "gemini-2.5-flash-lite — Cheapest (Default)"),
+    ("gemini-2.5-flash", "gemini-2.5-flash — Fast & Balanced"),
+    ("gemini-2.5-pro", "gemini-2.5-pro — High Accuracy"),
+    ("gemma-4-26b-a4b-it", "gemma-4-26b-a4b-it — Gemma 4 MoE"),
+    ("gemma-4-31b-it", "gemma-4-31b-it — Gemma 4 Dense"),
 )
-DEFAULT_GEMINI_MODEL = "gemma-4-31b-it"
+
+DEFAULT_GEMINI_MODELS: tuple[str, ...] = tuple(model_id for model_id, _ in GEMINI_MODEL_OPTIONS)
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash-lite"
 
 
 class AppSettings(BaseModel):

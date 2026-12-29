@@ -19,12 +19,13 @@ from PySide6.QtWidgets import (
 )
 
 from actionsnap.core.win32_utils import set_window_dark_titlebar
-from actionsnap.core.workers import HealthCheckWorker
+from actionsnap.core.workers import HealthCheckWorker, ModelListWorker
 from actionsnap.models.settings import (
     DEFAULT_COLAB_MODEL,
     DEFAULT_COLAB_MODELS,
     DEFAULT_GEMINI_MODEL,
     DEFAULT_GEMINI_MODELS,
+    GEMINI_MODEL_OPTIONS,
     AppSettings,
     ProviderKind,
     ThemeMode,
@@ -76,7 +77,7 @@ class SettingsDialog(QDialog):
         backend_layout.setContentsMargins(16, 14, 16, 14)
         backend_layout.setSpacing(10)
 
-        sec1 = QLabel("GEMMA 4 BACKEND")
+        sec1 = QLabel("AI BACKEND & MODEL")
         sec1.setObjectName("SectionTitle")
         backend_layout.addWidget(sec1)
 
@@ -85,8 +86,8 @@ class SettingsDialog(QDialog):
         self._provider_group = QButtonGroup(self)
         self._provider_buttons: dict[ProviderKind, QPushButton] = {}
         for kind, label in (
-            ("colab", "Google Colab (GPU)"),
-            ("gemini", "Gemini API"),
+            ("colab", "Google Colab (Free GPU)"),
+            ("gemini", "Google AI Studio (API)"),
         ):
             btn = QPushButton(label)
             btn.setObjectName("M3SegmentBtn")
@@ -172,13 +173,21 @@ class SettingsDialog(QDialog):
 
         self._provider_stack.addWidget(colab_page)
 
-        # ── Page 1: Optional Gemini API Backend ─────────────────────────
+        # ── Page 1: Google AI Studio (Paid / Free API) ──────────────────
         gemini_page = QWidget()
         gemini_layout = QVBoxLayout(gemini_page)
         gemini_layout.setContentsMargins(0, 4, 0, 0)
         gemini_layout.setSpacing(8)
 
-        key_lbl = QLabel("Gemini API Key (stored in Windows Credential Manager)")
+        studio_hint = QLabel(
+            "Use your Google AI Studio API key (paid or free tier) to access Gemini & Gemma "
+            "models. Defaults to gemini-2.5-flash-lite (lowest cost)."
+        )
+        studio_hint.setObjectName("BodyMuted")
+        studio_hint.setWordWrap(True)
+        gemini_layout.addWidget(studio_hint)
+
+        key_lbl = QLabel("Google AI Studio API Key (stored in Windows Credential Manager)")
         key_lbl.setObjectName("FieldLabel")
         gemini_layout.addWidget(key_lbl)
 
@@ -186,7 +195,7 @@ class SettingsDialog(QDialog):
         key_row.setSpacing(6)
         self._key_input = QLineEdit()
         self._key_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self._key_input.setPlaceholderText("Paste your Gemini API key (AIza…)")
+        self._key_input.setPlaceholderText("Paste your Google AI Studio API key (AIza…)")
         self._key_input.setText(current_api_key)
         self._key_input.textChanged.connect(self._mark_dirty)
         self._key_input.editingFinished.connect(self._validate_key_on_blur)
@@ -205,19 +214,25 @@ class SettingsDialog(QDialog):
         self._key_error.hide()
         gemini_layout.addWidget(self._key_error)
 
-        model_lbl = QLabel("Gemma 4 Model (Gemini API)")
+        model_lbl = QLabel("Model (defaults to cheapest: gemini-2.5-flash-lite)")
         model_lbl.setObjectName("FieldLabel")
         gemini_layout.addWidget(model_lbl)
 
+        model_row = QHBoxLayout()
+        model_row.setSpacing(6)
         self._model_combo = QComboBox()
         self._model_combo.setEditable(True)
-        for model_id in DEFAULT_GEMINI_MODELS:
-            self._model_combo.addItem(model_id)
-        if settings.gemini_model not in DEFAULT_GEMINI_MODELS:
-            self._model_combo.addItem(settings.gemini_model)
-        self._model_combo.setCurrentText(settings.gemini_model)
+        self._populate_studio_models(settings.gemini_model)
         self._model_combo.currentTextChanged.connect(self._mark_dirty)
-        gemini_layout.addWidget(self._model_combo)
+        model_row.addWidget(self._model_combo, stretch=1)
+
+        self._load_models_btn = QPushButton("Load Models")
+        self._load_models_btn.setObjectName("M3OutlinedBtn")
+        self._load_models_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._load_models_btn.setToolTip("Fetch all models available on your Google AI Studio API key")
+        self._load_models_btn.clicked.connect(self._on_load_studio_models)
+        model_row.addWidget(self._load_models_btn)
+        gemini_layout.addLayout(model_row)
 
         gemini_layout.addStretch()
         self._provider_stack.addWidget(gemini_page)
@@ -374,6 +389,58 @@ class SettingsDialog(QDialog):
                 return mode
         return "system"
 
+    def _populate_studio_models(
+        self, selected_model: str, extra_models: list[str] | None = None
+    ) -> None:
+        self._model_combo.blockSignals(True)
+        try:
+            self._model_combo.clear()
+            seen: set[str] = set()
+            for model_id, label in GEMINI_MODEL_OPTIONS:
+                self._model_combo.addItem(label, userData=model_id)
+                seen.add(model_id)
+            for model_id in extra_models or []:
+                if model_id not in seen:
+                    self._model_combo.addItem(model_id, userData=model_id)
+                    seen.add(model_id)
+            target = (selected_model or DEFAULT_GEMINI_MODEL).strip()
+            if target not in seen:
+                self._model_combo.addItem(target, userData=target)
+            for idx in range(self._model_combo.count()):
+                if self._model_combo.itemData(idx) == target:
+                    self._model_combo.setCurrentIndex(idx)
+                    break
+        finally:
+            self._model_combo.blockSignals(False)
+
+    def _selected_studio_model(self) -> str:
+        text = self._model_combo.currentText().strip()
+        if " — " in text:
+            return text.split(" — ", 1)[0].strip() or DEFAULT_GEMINI_MODEL
+        return text or DEFAULT_GEMINI_MODEL
+
+    def _on_load_studio_models(self) -> None:
+        api_key = self._key_input.text().strip()
+        if not api_key:
+            self._test_status.setText("Enter your Google AI Studio API key first.")
+            return
+        self._load_models_btn.setEnabled(False)
+        self._load_models_btn.setText("Loading…")
+        self._test_status.setText("Fetching available models from Google AI Studio…")
+        worker = ModelListWorker(api_key=api_key)
+        worker.signals.finished.connect(self._on_models_loaded)
+        self._pool.start(worker)
+
+    def _on_models_loaded(self, ok: bool, models: object, message: str) -> None:
+        self._load_models_btn.setEnabled(True)
+        self._load_models_btn.setText("Load Models")
+        if ok and isinstance(models, list):
+            current = self._selected_studio_model()
+            self._populate_studio_models(current, extra_models=models)
+            self._test_status.setText(f"✓ {message}")
+        else:
+            self._test_status.setText(f"✕ {message}")
+
     def _on_test_connection(self) -> None:
         provider = self._selected_provider()
         if provider == "colab":
@@ -396,9 +463,9 @@ class SettingsDialog(QDialog):
             )
         else:
             api_key = self._key_input.text().strip()
-            model = self._model_combo.currentText().strip() or DEFAULT_GEMINI_MODEL
+            model = self._selected_studio_model()
             if not api_key:
-                self._test_status.setText("Enter an API key first.")
+                self._test_status.setText("Enter your Google AI Studio API key first.")
                 return
             self._test_btn.setEnabled(False)
             self._test_btn.setText("Testing…")
@@ -434,7 +501,7 @@ class SettingsDialog(QDialog):
         updated.colab_model = (
             self._colab_model_combo.currentText().strip() or DEFAULT_COLAB_MODEL
         )
-        updated.gemini_model = self._model_combo.currentText().strip() or DEFAULT_GEMINI_MODEL
+        updated.gemini_model = self._selected_studio_model()
         updated.default_language = self._lang_picker.current_language()
         updated.record_recent_language(updated.default_language)
         updated.theme_mode = self._selected_theme_mode()
