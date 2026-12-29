@@ -104,6 +104,7 @@ def test_vertex_express_key_enables_vertexai(monkeypatch: pytest.MonkeyPatch) ->
     assert ok is True
     assert captured.get("vertexai") is True
     assert captured.get("api_key") == "AQ.fake_vertex_express_key_12345"
+    assert "gemini-2.5-flash-lite" in provider.list_models()
 
 
 def test_list_models_filters_and_strips_prefix() -> None:

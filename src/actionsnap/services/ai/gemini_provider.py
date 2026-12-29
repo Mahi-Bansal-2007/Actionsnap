@@ -168,7 +168,18 @@ class GeminiGemmaProvider:
         return text
 
     def list_models(self) -> list[str]:
-        """Fetch generateContent-capable Gemini/Gemma models available on this AI Studio key."""
+        """Fetch generateContent-capable Gemini/Gemma models available on this key."""
+        if not self.api_key:
+            raise MissingAPIKeyError(
+                "Add your Google AI Studio or Vertex AI API key in Settings first."
+            )
+        # Vertex AI Express Mode (AQ. keys) supports generateContent but not models.list()
+        if self.api_key.startswith("AQ."):
+            return [
+                "gemini-2.5-flash-lite",
+                "gemini-2.5-flash",
+                "gemini-2.5-pro",
+            ]
         client, _types = self._build_client()
         try:
             models: list[str] = []
