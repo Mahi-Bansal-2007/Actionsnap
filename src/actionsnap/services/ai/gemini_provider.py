@@ -25,9 +25,13 @@ def _map_genai_error(exc: Exception) -> AIProviderError:
     lowered = msg.lower()
     status = getattr(exc, "code", None) or getattr(exc, "status_code", None)
 
-    if status in (401, 403) or "api key" in lowered and ("invalid" in lowered or "not valid" in lowered or "permission" in lowered):
+    if status in (401, 403) or (
+        "api key" in lowered
+        and ("invalid" in lowered or "not valid" in lowered or "permission" in lowered)
+    ):
+        detail = msg.strip().replace("\n", " ")[:180]
         return AuthenticationError(
-            "Your Gemini API key was rejected. Please check it in Settings."
+            f"API key rejected ({detail})" if detail else "Your API key was rejected. Please check it in Settings."
         )
     if status == 429 or "quota" in lowered or "rate limit" in lowered or "resource_exhausted" in lowered:
         return RateLimitError(
@@ -59,7 +63,7 @@ class GeminiGemmaProvider:
         timeout_seconds: float = 60.0,
         client_factory: Callable[[str], object] | None = None,
     ) -> None:
-        self.api_key = (api_key or "").strip()
+        self.api_key = (api_key or "").strip().strip('"').strip("'")
         self.model = model.strip() or "gemini-2.5-flash-lite"
         self.timeout_seconds = timeout_seconds
         self._client_factory = client_factory

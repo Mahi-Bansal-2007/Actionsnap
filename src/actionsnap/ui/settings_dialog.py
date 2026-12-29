@@ -410,6 +410,8 @@ class SettingsDialog(QDialog):
                 if self._model_combo.itemData(idx) == target:
                     self._model_combo.setCurrentIndex(idx)
                     break
+            if self._model_combo.lineEdit() is not None:
+                self._model_combo.lineEdit().setCursorPosition(0)
         finally:
             self._model_combo.blockSignals(False)
 
@@ -462,7 +464,7 @@ class SettingsDialog(QDialog):
                 model=model,
             )
         else:
-            api_key = self._key_input.text().strip()
+            api_key = self._key_input.text().strip().strip('"').strip("'")
             model = self._selected_studio_model()
             if not api_key:
                 self._test_status.setText("Enter your Google AI Studio API key first.")
@@ -506,7 +508,7 @@ class SettingsDialog(QDialog):
         updated.record_recent_language(updated.default_language)
         updated.theme_mode = self._selected_theme_mode()
 
-        new_key = self._key_input.text().strip()
+        new_key = self._key_input.text().strip().strip('"').strip("'")
         key_arg: str | None = new_key if new_key != self._initial_key else None
 
         new_token = self._colab_token_input.text().strip()
