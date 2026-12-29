@@ -195,7 +195,7 @@ class SettingsDialog(QDialog):
         key_row.setSpacing(6)
         self._key_input = QLineEdit()
         self._key_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self._key_input.setPlaceholderText("Paste your Google AI Studio API key (AIza…)")
+        self._key_input.setPlaceholderText("Paste your AI Studio (AIza…) or Vertex AI (AQ.…) API key")
         self._key_input.setText(current_api_key)
         self._key_input.textChanged.connect(self._mark_dirty)
         self._key_input.editingFinished.connect(self._validate_key_on_blur)

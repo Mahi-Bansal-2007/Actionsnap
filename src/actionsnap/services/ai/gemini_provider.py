@@ -76,7 +76,9 @@ class GeminiGemmaProvider:
             return self._client_factory(self.api_key), types
 
         timeout_ms = int(self.timeout_seconds * 1000)
+        is_vertex_express = self.api_key.startswith("AQ.")
         client = genai.Client(
+            vertexai=True if is_vertex_express else None,
             api_key=self.api_key,
             http_options=types.HttpOptions(timeout=timeout_ms),
         )

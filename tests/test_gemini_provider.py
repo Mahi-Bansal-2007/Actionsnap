@@ -89,6 +89,23 @@ def test_default_model_is_cheapest_flash_lite() -> None:
     assert provider.model == "gemini-2.5-flash-lite"
 
 
+def test_vertex_express_key_enables_vertexai(monkeypatch: pytest.MonkeyPatch) -> None:
+    import google.genai as genai_mod
+
+    captured: dict[str, object] = {}
+
+    def fake_client(**kwargs: object) -> object:
+        captured.update(kwargs)
+        return SimpleNamespace(models=_FakeModels(reply="OK"))
+
+    monkeypatch.setattr(genai_mod, "Client", fake_client)
+    provider = GeminiGemmaProvider(api_key="AQ.fake_vertex_express_key_12345")
+    ok, _msg = provider.health_check()
+    assert ok is True
+    assert captured.get("vertexai") is True
+    assert captured.get("api_key") == "AQ.fake_vertex_express_key_12345"
+
+
 def test_list_models_filters_and_strips_prefix() -> None:
     fake_items = [
         SimpleNamespace(name="models/gemini-2.5-flash-lite", supported_actions=["generateContent"]),
