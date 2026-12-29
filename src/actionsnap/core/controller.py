@@ -22,8 +22,10 @@ from actionsnap.services.document_service import (
 )
 from actionsnap.storage.config_store import ConfigStore
 from actionsnap.storage.credentials import (
+    get_colab_token,
     get_gemini_api_key,
     has_gemini_api_key,
+    set_colab_token,
     set_gemini_api_key,
 )
 
@@ -169,12 +171,19 @@ class SnapController(QObject):
         else:
             self._current_record.checked_steps.discard(index)
 
-    def save_settings(self, updated: AppSettings, new_api_key: str | None = None) -> None:
-        """Persist non-sensitive preferences to config.json and API key to keyring."""
+    def save_settings(
+        self,
+        updated: AppSettings,
+        new_api_key: str | None = None,
+        new_colab_token: str | None = None,
+    ) -> None:
+        """Persist non-sensitive preferences to config.json and secrets to keyring."""
         self.settings = updated
         self.config_store.save(self.settings)
         if new_api_key is not None:
             set_gemini_api_key(new_api_key)
+        if new_colab_token is not None:
+            set_colab_token(new_colab_token)
         self.settings_changed.emit(self.settings)
 
     def save_pill_position(self, x: int, y: int) -> None:
@@ -183,11 +192,20 @@ class SnapController(QObject):
         self.settings.pill_pos_y = int(y)
         self.config_store.save(self.settings)
 
+    def is_provider_configured(self) -> bool:
+        """Return True when the active backend has its required URL or API key."""
+        if self.settings.active_provider == "gemini":
+            return has_gemini_api_key()
+        return bool(self.settings.colab_base_url.strip())
+
     def has_api_key(self) -> bool:
         return has_gemini_api_key()
 
     def current_api_key(self) -> str:
         return get_gemini_api_key() or ""
+
+    def current_colab_token(self) -> str:
+        return get_colab_token() or ""
 
     def _dispatch_analysis(
         self,
@@ -213,12 +231,19 @@ class SnapController(QObject):
 
         self.analysis_started.emit(target_language, source_label)
 
-        if self._router_override is None and not has_gemini_api_key():
+        if self._router_override is None and not self.is_provider_configured():
             self._active_token = None
-            self.analysis_failed.emit(
-                "missing_api_key",
-                "Add your Google Gemini API key in Settings to analyze this snap.",
-            )
+            if self.settings.active_provider == "gemini":
+                self.analysis_failed.emit(
+                    "missing_api_key",
+                    "Add your Google Gemini API key in Settings to analyze this snap.",
+                )
+            else:
+                self.analysis_failed.emit(
+                    "missing_endpoint",
+                    "Run colab/actionsnap_gemma4_colab.ipynb in Google Colab, then paste "
+                    "the Colab Server URL in Settings.",
+                )
             return
 
         router = self._router_override or InferenceRouter(settings=self.settings)

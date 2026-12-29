@@ -1,6 +1,8 @@
 """Model package exports."""
 
 from actionsnap.models.settings import (
+    DEFAULT_COLAB_MODEL,
+    DEFAULT_COLAB_MODELS,
     DEFAULT_GEMINI_MODEL,
     DEFAULT_GEMINI_MODELS,
     AppSettings,
@@ -25,6 +27,8 @@ __all__ = [
     "AppSettings",
     "CATEGORY_LABELS",
     "ChecklistItem",
+    "DEFAULT_COLAB_MODEL",
+    "DEFAULT_COLAB_MODELS",
     "DEFAULT_DISCLAIMERS",
     "DEFAULT_GEMINI_MODEL",
     "DEFAULT_GEMINI_MODELS",

@@ -109,7 +109,7 @@ class FloatingPillWidget(QWidget):
         self._settings_btn = QPushButton("⚙")
         self._settings_btn.setObjectName("PillIconBtn")
         self._settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._settings_btn.setToolTip("Settings & Gemini API Key")
+        self._settings_btn.setToolTip("Settings & Google Colab Backend")
         self._settings_btn.clicked.connect(self.settings_requested.emit)
         pill_layout.addWidget(self._settings_btn)
 

@@ -88,11 +88,17 @@ class ActionSnapApp:
         self.pill.show()
         self.panel.show_empty()
 
-        # First-run friendly prompt if no Gemini API key is configured yet
-        if not self.controller.has_api_key():
+        # First-run friendly prompt if backend is not configured yet
+        if not self.controller.is_provider_configured():
             self.panel.position_near(self.pill.geometry())
             self.panel.show()
-            self.panel.show_toast("Tip: Open Settings (⚙) to add your Gemini API key.")
+            if self.controller.settings.active_provider == "gemini":
+                self.panel.show_toast("Tip: Open Settings (⚙) to add your Gemini API key.")
+            else:
+                self.panel.show_toast(
+                    "Tip: Run colab/actionsnap_gemma4_colab.ipynb & paste the URL in Settings (⚙).",
+                    duration_ms=5000,
+                )
 
     def _toggle_panel(self) -> None:
         if self.panel.isVisible():
@@ -148,6 +154,7 @@ class ActionSnapApp:
         dialog = SettingsDialog(
             settings=self.controller.settings,
             current_api_key=self.controller.current_api_key(),
+            current_colab_token=self.controller.current_colab_token(),
             is_dark=self.palette.is_dark,
             parent=self.panel if self.panel.isVisible() else None,
         )

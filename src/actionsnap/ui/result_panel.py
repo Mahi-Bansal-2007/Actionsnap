@@ -300,15 +300,22 @@ class ResultPanel(QWidget):
         self._refresh_btn.setEnabled(can_retry)
 
         title_map = {
+            "missing_endpoint": "Colab server URL required",
             "missing_api_key": "Gemini API key required",
-            "auth_error": "API key rejected",
+            "auth_error": "Authentication rejected",
             "rate_limit": "Rate limit reached",
             "network_error": "Connection problem",
             "model_not_found": "Model not found",
             "invalid_image": "Unsupported image",
         }
         title = title_map.get(error_code, "Couldn't analyze this snap")
-        show_settings = error_code in ("missing_api_key", "auth_error", "model_not_found")
+        show_settings = error_code in (
+            "missing_endpoint",
+            "missing_api_key",
+            "auth_error",
+            "model_not_found",
+            "network_error",
+        )
         self._error_card.configure(
             title,
             message,

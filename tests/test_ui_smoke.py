@@ -103,11 +103,19 @@ def test_floating_pill_and_result_panel_states(qapp: QApplication) -> None:
 
 def test_settings_dialog_and_snip_overlay_construct(qapp: QApplication) -> None:
     dialog = SettingsDialog(
-        settings=AppSettings(default_language="Hindi", theme_mode="dark"),
+        settings=AppSettings(
+            active_provider="colab",
+            colab_base_url="https://demo.trycloudflare.com",
+            default_language="Hindi",
+            theme_mode="dark",
+        ),
         current_api_key="",
+        current_colab_token="as_demo",
         is_dark=True,
     )
     assert dialog._lang_picker.current_language() == "Hindi"
+    assert dialog._selected_provider() == "colab"
+    assert dialog._colab_url_input.text() == "https://demo.trycloudflare.com"
     dialog.close()
 
     cap = VirtualCapture(

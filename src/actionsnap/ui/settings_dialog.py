@@ -1,4 +1,4 @@
-"""Material Design 3 Settings Dialog with keyring API key management and validation."""
+"""Material Design 3 Settings Dialog supporting Google Colab (Gemma 4) and Gemini API."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -20,22 +21,28 @@ from PySide6.QtWidgets import (
 from actionsnap.core.win32_utils import set_window_dark_titlebar
 from actionsnap.core.workers import HealthCheckWorker
 from actionsnap.models.settings import (
+    DEFAULT_COLAB_MODEL,
+    DEFAULT_COLAB_MODELS,
+    DEFAULT_GEMINI_MODEL,
     DEFAULT_GEMINI_MODELS,
     AppSettings,
+    ProviderKind,
     ThemeMode,
 )
 from actionsnap.ui.widgets import M3LanguagePicker, load_brand_icon
 
 
 class SettingsDialog(QDialog):
-    """Configure Gemini API key (Windows Credential Manager), model, language, and M3 theme."""
+    """Configure Google Colab Gemma 4 URL/token, optional Gemini API key, language, and M3 theme."""
 
-    settings_saved = Signal(object, object)  # AppSettings, new_api_key (str | None)
+    # AppSettings, new_api_key (str | None), new_colab_token (str | None)
+    settings_saved = Signal(object, object, object)
 
     def __init__(
         self,
         settings: AppSettings,
         current_api_key: str,
+        current_colab_token: str = "",
         *,
         is_dark: bool = False,
         parent: QWidget | None = None,
@@ -45,10 +52,11 @@ class SettingsDialog(QDialog):
         self.setWindowTitle("ActionSnap Settings")
         self.setWindowIcon(load_brand_icon())
         self.setModal(True)
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(480)
         self._is_dark = is_dark
         self._base_settings = settings.model_copy(deep=True)
         self._initial_key = current_api_key
+        self._initial_colab_token = current_colab_token
         self._dirty = False
         self._saving = False
         self._pool = QThreadPool.globalInstance()
@@ -61,20 +69,118 @@ class SettingsDialog(QDialog):
         header.setObjectName("TitleLarge")
         layout.addWidget(header)
 
-        # ── Card 1: Gemma 4 / Gemini API Configuration ──────────────────
-        api_card = QFrame()
-        api_card.setObjectName("M3CardPrimary")
-        api_layout = QVBoxLayout(api_card)
-        api_layout.setContentsMargins(16, 14, 16, 14)
-        api_layout.setSpacing(10)
+        # ── Card 1: Gemma 4 Backend (Google Colab default | Gemini API) ──
+        backend_card = QFrame()
+        backend_card.setObjectName("M3CardPrimary")
+        backend_layout = QVBoxLayout(backend_card)
+        backend_layout.setContentsMargins(16, 14, 16, 14)
+        backend_layout.setSpacing(10)
 
-        sec1 = QLabel("GOOGLE GEMINI API (GEMMA 4)")
+        sec1 = QLabel("GEMMA 4 BACKEND")
         sec1.setObjectName("SectionTitle")
-        api_layout.addWidget(sec1)
+        backend_layout.addWidget(sec1)
 
-        key_lbl = QLabel("API Key (stored securely in Windows Credential Manager)")
+        provider_row = QHBoxLayout()
+        provider_row.setSpacing(8)
+        self._provider_group = QButtonGroup(self)
+        self._provider_buttons: dict[ProviderKind, QPushButton] = {}
+        for kind, label in (
+            ("colab", "Google Colab (GPU)"),
+            ("gemini", "Gemini API"),
+        ):
+            btn = QPushButton(label)
+            btn.setObjectName("M3SegmentBtn")
+            btn.setCheckable(True)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            if settings.active_provider == kind or (
+                settings.active_provider not in ("colab", "gemini") and kind == "colab"
+            ):
+                btn.setChecked(True)
+            btn.clicked.connect(self._on_provider_switched)
+            self._provider_group.addButton(btn)
+            self._provider_buttons[kind] = btn
+            provider_row.addWidget(btn)
+        provider_row.addStretch()
+        backend_layout.addLayout(provider_row)
+
+        self._provider_stack = QStackedWidget()
+
+        # ── Page 0: Google Colab Backend ────────────────────────────────
+        colab_page = QWidget()
+        colab_layout = QVBoxLayout(colab_page)
+        colab_layout.setContentsMargins(0, 4, 0, 0)
+        colab_layout.setSpacing(8)
+
+        colab_hint = QLabel(
+            "Run colab/actionsnap_gemma4_colab.ipynb in Google Colab, then paste the "
+            "public tunnel URL and access token printed in Step 5."
+        )
+        colab_hint.setObjectName("BodyMuted")
+        colab_hint.setWordWrap(True)
+        colab_layout.addWidget(colab_hint)
+
+        url_lbl = QLabel("Colab Server URL")
+        url_lbl.setObjectName("FieldLabel")
+        colab_layout.addWidget(url_lbl)
+
+        self._colab_url_input = QLineEdit()
+        self._colab_url_input.setPlaceholderText("https://xxxx-xxxx.trycloudflare.com")
+        self._colab_url_input.setText(settings.colab_base_url)
+        self._colab_url_input.textChanged.connect(self._mark_dirty)
+        self._colab_url_input.editingFinished.connect(self._validate_colab_url_on_blur)
+        colab_layout.addWidget(self._colab_url_input)
+
+        self._colab_url_error = QLabel("")
+        self._colab_url_error.setObjectName("FieldError")
+        self._colab_url_error.hide()
+        colab_layout.addWidget(self._colab_url_error)
+
+        token_lbl = QLabel("Access Token (optional, stored in Windows Credential Manager)")
+        token_lbl.setObjectName("FieldLabel")
+        colab_layout.addWidget(token_lbl)
+
+        token_row = QHBoxLayout()
+        token_row.setSpacing(6)
+        self._colab_token_input = QLineEdit()
+        self._colab_token_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self._colab_token_input.setPlaceholderText("as_… (leave blank if auth is disabled)")
+        self._colab_token_input.setText(current_colab_token)
+        self._colab_token_input.textChanged.connect(self._mark_dirty)
+        token_row.addWidget(self._colab_token_input, stretch=1)
+
+        self._reveal_token_btn = QPushButton("Show")
+        self._reveal_token_btn.setObjectName("M3OutlinedBtn")
+        self._reveal_token_btn.setCheckable(True)
+        self._reveal_token_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._reveal_token_btn.toggled.connect(self._on_reveal_token_toggled)
+        token_row.addWidget(self._reveal_token_btn)
+        colab_layout.addLayout(token_row)
+
+        colab_model_lbl = QLabel("Gemma 4 Model (Ollama tag in Colab)")
+        colab_model_lbl.setObjectName("FieldLabel")
+        colab_layout.addWidget(colab_model_lbl)
+
+        self._colab_model_combo = QComboBox()
+        self._colab_model_combo.setEditable(True)
+        for model_id in DEFAULT_COLAB_MODELS:
+            self._colab_model_combo.addItem(model_id)
+        if settings.colab_model not in DEFAULT_COLAB_MODELS:
+            self._colab_model_combo.addItem(settings.colab_model)
+        self._colab_model_combo.setCurrentText(settings.colab_model)
+        self._colab_model_combo.currentTextChanged.connect(self._mark_dirty)
+        colab_layout.addWidget(self._colab_model_combo)
+
+        self._provider_stack.addWidget(colab_page)
+
+        # ── Page 1: Optional Gemini API Backend ─────────────────────────
+        gemini_page = QWidget()
+        gemini_layout = QVBoxLayout(gemini_page)
+        gemini_layout.setContentsMargins(0, 4, 0, 0)
+        gemini_layout.setSpacing(8)
+
+        key_lbl = QLabel("Gemini API Key (stored in Windows Credential Manager)")
         key_lbl.setObjectName("FieldLabel")
-        api_layout.addWidget(key_lbl)
+        gemini_layout.addWidget(key_lbl)
 
         key_row = QHBoxLayout()
         key_row.setSpacing(6)
@@ -92,16 +198,16 @@ class SettingsDialog(QDialog):
         self._reveal_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._reveal_btn.toggled.connect(self._on_reveal_toggled)
         key_row.addWidget(self._reveal_btn)
-        api_layout.addLayout(key_row)
+        gemini_layout.addLayout(key_row)
 
         self._key_error = QLabel("")
         self._key_error.setObjectName("FieldError")
         self._key_error.hide()
-        api_layout.addWidget(self._key_error)
+        gemini_layout.addWidget(self._key_error)
 
-        model_lbl = QLabel("Gemma 4 Model")
+        model_lbl = QLabel("Gemma 4 Model (Gemini API)")
         model_lbl.setObjectName("FieldLabel")
-        api_layout.addWidget(model_lbl)
+        gemini_layout.addWidget(model_lbl)
 
         self._model_combo = QComboBox()
         self._model_combo.setEditable(True)
@@ -111,8 +217,17 @@ class SettingsDialog(QDialog):
             self._model_combo.addItem(settings.gemini_model)
         self._model_combo.setCurrentText(settings.gemini_model)
         self._model_combo.currentTextChanged.connect(self._mark_dirty)
-        api_layout.addWidget(self._model_combo)
+        gemini_layout.addWidget(self._model_combo)
 
+        gemini_layout.addStretch()
+        self._provider_stack.addWidget(gemini_page)
+
+        self._provider_stack.setCurrentIndex(
+            1 if settings.active_provider == "gemini" else 0
+        )
+        backend_layout.addWidget(self._provider_stack)
+
+        # Shared async Test Connection row
         test_row = QHBoxLayout()
         test_row.setSpacing(10)
         self._test_btn = QPushButton("Test Connection")
@@ -125,9 +240,9 @@ class SettingsDialog(QDialog):
         self._test_status.setObjectName("BodyMuted")
         self._test_status.setWordWrap(True)
         test_row.addWidget(self._test_status, stretch=1)
-        api_layout.addLayout(test_row)
+        backend_layout.addLayout(test_row)
 
-        layout.addWidget(api_card)
+        layout.addWidget(backend_card)
 
         # ── Card 2: Language & Material 3 Appearance ────────────────────
         pref_card = QFrame()
@@ -201,11 +316,44 @@ class SettingsDialog(QDialog):
     def _mark_dirty(self) -> None:
         self._dirty = True
 
+    def _selected_provider(self) -> ProviderKind:
+        if self._provider_buttons["gemini"].isChecked():
+            return "gemini"
+        return "colab"
+
+    def _on_provider_switched(self) -> None:
+        self._mark_dirty()
+        self._test_status.setText("")
+        self._provider_stack.setCurrentIndex(
+            1 if self._selected_provider() == "gemini" else 0
+        )
+
     def _on_reveal_toggled(self, checked: bool) -> None:
         self._key_input.setEchoMode(
             QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
         )
         self._reveal_btn.setText("Hide" if checked else "Show")
+
+    def _on_reveal_token_toggled(self, checked: bool) -> None:
+        self._colab_token_input.setEchoMode(
+            QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
+        )
+        self._reveal_token_btn.setText("Hide" if checked else "Show")
+
+    def _validate_colab_url_on_blur(self) -> bool:
+        url = self._colab_url_input.text().strip()
+        if url and not (url.startswith("http://") or url.startswith("https://")):
+            self._colab_url_input.setProperty("error", True)
+            self._repolish(self._colab_url_input)
+            self._colab_url_error.setText(
+                "URL must start with https:// (for example https://xxxx.trycloudflare.com)."
+            )
+            self._colab_url_error.show()
+            return False
+        self._colab_url_input.setProperty("error", False)
+        self._repolish(self._colab_url_input)
+        self._colab_url_error.hide()
+        return True
 
     def _validate_key_on_blur(self) -> bool:
         key = self._key_input.text().strip()
@@ -227,16 +375,40 @@ class SettingsDialog(QDialog):
         return "system"
 
     def _on_test_connection(self) -> None:
-        api_key = self._key_input.text().strip()
-        model = self._model_combo.currentText().strip() or DEFAULT_GEMINI_MODELS[0]
-        if not api_key:
-            self._test_status.setText("Enter an API key first.")
-            return
-        self._test_btn.setEnabled(False)
-        self._test_btn.setText("Testing…")
-        self._test_status.setText(f"Pinging {model}…")
+        provider = self._selected_provider()
+        if provider == "colab":
+            if not self._validate_colab_url_on_blur():
+                return
+            url = self._colab_url_input.text().strip()
+            if not url:
+                self._test_status.setText("Paste your Google Colab Server URL first.")
+                return
+            model = self._colab_model_combo.currentText().strip() or DEFAULT_COLAB_MODEL
+            token = self._colab_token_input.text().strip()
+            self._test_btn.setEnabled(False)
+            self._test_btn.setText("Testing…")
+            self._test_status.setText("Checking Colab /health endpoint…")
+            worker = HealthCheckWorker(
+                provider_kind="colab",
+                colab_url=url,
+                colab_token=token,
+                model=model,
+            )
+        else:
+            api_key = self._key_input.text().strip()
+            model = self._model_combo.currentText().strip() or DEFAULT_GEMINI_MODEL
+            if not api_key:
+                self._test_status.setText("Enter an API key first.")
+                return
+            self._test_btn.setEnabled(False)
+            self._test_btn.setText("Testing…")
+            self._test_status.setText(f"Pinging {model}…")
+            worker = HealthCheckWorker(
+                provider_kind="gemini",
+                api_key=api_key,
+                model=model,
+            )
 
-        worker = HealthCheckWorker(api_key=api_key, model=model)
         worker.signals.finished.connect(self._on_health_check_done)
         self._pool.start(worker)
 
@@ -249,14 +421,20 @@ class SettingsDialog(QDialog):
     def _on_save(self) -> None:
         if self._saving:
             return
-        if not self._validate_key_on_blur():
+        if not self._validate_colab_url_on_blur() or not self._validate_key_on_blur():
             return
+
         self._saving = True
         self._save_btn.setEnabled(False)
         self._save_btn.setText("Saving…")
 
         updated = self._base_settings.model_copy(deep=True)
-        updated.gemini_model = self._model_combo.currentText().strip() or DEFAULT_GEMINI_MODELS[0]
+        updated.active_provider = self._selected_provider()
+        updated.colab_base_url = self._colab_url_input.text().strip().rstrip("/")
+        updated.colab_model = (
+            self._colab_model_combo.currentText().strip() or DEFAULT_COLAB_MODEL
+        )
+        updated.gemini_model = self._model_combo.currentText().strip() or DEFAULT_GEMINI_MODEL
         updated.default_language = self._lang_picker.current_language()
         updated.record_recent_language(updated.default_language)
         updated.theme_mode = self._selected_theme_mode()
@@ -264,8 +442,13 @@ class SettingsDialog(QDialog):
         new_key = self._key_input.text().strip()
         key_arg: str | None = new_key if new_key != self._initial_key else None
 
+        new_token = self._colab_token_input.text().strip()
+        token_arg: str | None = (
+            new_token if new_token != self._initial_colab_token else None
+        )
+
         self._dirty = False
-        self.settings_saved.emit(updated, key_arg)
+        self.settings_saved.emit(updated, key_arg, token_arg)
         self.accept()
 
     def reject(self) -> None:

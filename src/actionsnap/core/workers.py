@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, QRunnable, Signal
 
 from actionsnap.models.snap import SnapAnalysis
 from actionsnap.services.ai.base import AIProviderError, InferenceCancelledError
+from actionsnap.services.ai.colab_provider import ColabGemmaProvider
 from actionsnap.services.ai.gemini_provider import GeminiGemmaProvider
 from actionsnap.services.ai.router import InferenceRouter
 
@@ -84,17 +85,24 @@ class HealthCheckSignals(QObject):
 
 
 class HealthCheckWorker(QRunnable):
-    """Verifies Gemini API key and model connectivity asynchronously."""
+    """Verifies Google Colab or Gemini API connectivity asynchronously."""
 
     def __init__(
         self,
-        api_key: str,
-        model: str,
+        *,
+        provider_kind: str = "colab",
+        colab_url: str = "",
+        colab_token: str = "",
+        api_key: str = "",
+        model: str = "gemma4:e4b",
         timeout_seconds: float = 20.0,
         provider_factory: Callable[[], object] | None = None,
     ) -> None:
         super().__init__()
         self.setAutoDelete(True)
+        self.provider_kind = provider_kind
+        self.colab_url = colab_url
+        self.colab_token = colab_token
         self.api_key = api_key
         self.model = model
         self.timeout_seconds = timeout_seconds
@@ -106,10 +114,18 @@ class HealthCheckWorker(QRunnable):
             if self.provider_factory is not None:
                 provider = self.provider_factory()
                 ok, message = provider.health_check()  # type: ignore[attr-defined]
-            else:
+            elif self.provider_kind == "gemini":
                 provider = GeminiGemmaProvider(
                     api_key=self.api_key,
                     model=self.model,
+                    timeout_seconds=self.timeout_seconds,
+                )
+                ok, message = provider.health_check()
+            else:
+                provider = ColabGemmaProvider(
+                    base_url=self.colab_url,
+                    model=self.model,
+                    access_token=self.colab_token,
                     timeout_seconds=self.timeout_seconds,
                 )
                 ok, message = provider.health_check()
@@ -118,5 +134,4 @@ class HealthCheckWorker(QRunnable):
             self.signals.finished.emit(False, f"Connection test failed: {exc}")
 
 
-# Ensure SnapAnalysis is referenced cleanly for type checkers
 _TYPE_ANCHOR = SnapAnalysis

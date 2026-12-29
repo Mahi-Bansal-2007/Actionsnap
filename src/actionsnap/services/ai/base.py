@@ -19,6 +19,11 @@ class MissingAPIKeyError(AIProviderError):
         super().__init__(message, error_code="missing_api_key")
 
 
+class MissingEndpointError(AIProviderError):
+    def __init__(self, message: str = "No Google Colab server URL configured.") -> None:
+        super().__init__(message, error_code="missing_endpoint")
+
+
 class AuthenticationError(AIProviderError):
     def __init__(self, message: str = "Invalid Gemini API key.") -> None:
         super().__init__(message, error_code="auth_error")
